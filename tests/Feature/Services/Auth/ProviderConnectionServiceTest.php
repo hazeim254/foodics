@@ -152,3 +152,127 @@ it('exchanges both pending codes, creates the user, stores provider tokens, logs
     expect($request->session()->has('foodics_account'))->toBeFalse();
     expect($request->session()->has('foodics_state'))->toBeFalse();
 });
+
+it('keeps the exchanged daftra account and clears consumed pending codes when the foodics exchange fails', function () {
+    Http::fake([
+        'api.daftra.test/oauth/token' => Http::response([
+            'access_token' => 'daftra-access-token',
+            'refresh_token' => 'daftra-refresh-token',
+            'expires_in' => 3600,
+            'site_id' => '12345',
+            'subdomain' => 'myshop.daftra.com',
+        ]),
+        'api.daftra.test/api2/site_info' => Http::response([
+            'result' => 'successful',
+            'code' => 200,
+            'data' => [
+                'Site' => [
+                    'id' => '12345',
+                    'business_name' => 'My Shop',
+                    'subdomain' => 'myshop.daftra.com',
+                ],
+            ],
+        ]),
+        'api.foodics.test/oauth/token' => Http::response([
+            'access_token' => 'foodics-access-token',
+            'refresh_token' => 'foodics-refresh-token',
+            'expires_in' => 3600,
+        ]),
+        'api.foodics.test/v5/whoami' => Http::response(['error' => 'Unavailable'], 500),
+    ]);
+
+    $request = callbackRequest(
+        ['code' => 'foodics-code', 'state' => 'valid-state'],
+        [
+            'foodics_state' => 'valid-state',
+            'pending_daftra_code' => 'daftra-code',
+        ],
+    );
+
+    expect(fn () => app(ProviderConnectionService::class)->handleFoodicsCallback($request))
+        ->toThrow(Exception::class, 'Failed to fetch Foodics account info.');
+
+    expect($request->session()->has('daftra_account'))->toBeTrue();
+    expect($request->session()->get('daftra_account')['site_id'])->toBe('12345');
+    expect($request->session()->has('foodics_account'))->toBeFalse();
+    expect($request->session()->has('pending_daftra_code'))->toBeFalse();
+    expect($request->session()->has('pending_foodics_code'))->toBeFalse();
+    expect(User::query()->count())->toBe(0);
+    expect(ProviderToken::query()->count())->toBe(0);
+    $this->assertGuest();
+});
+
+it('clears the consumed daftra pending code but preserves the unconsumed foodics code when daftra exchange fails', function () {
+    Http::fake([
+        'api.daftra.test/oauth/token' => Http::response(['error' => 'invalid_grant'], 400),
+    ]);
+
+    $request = callbackRequest(
+        ['code' => 'foodics-code', 'state' => 'valid-state'],
+        [
+            'foodics_state' => 'valid-state',
+            'pending_daftra_code' => 'spent-daftra-code',
+            'pending_foodics_code' => 'foodics-code',
+        ],
+    );
+
+    expect(fn () => app(ProviderConnectionService::class)->handleFoodicsCallback($request))
+        ->toThrow(Exception::class, 'Failed to exchange Daftra authorization code for tokens.');
+
+    expect($request->session()->has('pending_daftra_code'))->toBeFalse();
+    expect($request->session()->has('pending_foodics_code'))->toBeTrue();
+    expect($request->session()->get('pending_foodics_code'))->toBe('foodics-code');
+    expect($request->session()->has('daftra_account'))->toBeFalse();
+    expect(User::query()->count())->toBe(0);
+    $this->assertGuest();
+});
+
+it('completes login reusing an already connected daftra account when only foodics is re-authorized', function () {
+    Http::fake([
+        'api.foodics.test/oauth/token' => Http::response([
+            'access_token' => 'foodics-access-token',
+            'refresh_token' => 'foodics-refresh-token',
+            'expires_in' => 3600,
+        ]),
+        'api.foodics.test/v5/whoami' => Http::response([
+            'data' => [
+                'business' => [
+                    'id' => 'uuid-123',
+                    'reference' => '67890',
+                    'name' => 'Foodics Restaurant',
+                ],
+                'user' => [
+                    'name' => 'John Doe',
+                    'email' => 'john@example.com',
+                ],
+            ],
+        ]),
+    ]);
+
+    $request = callbackRequest(
+        ['code' => 'foodics-code', 'state' => 'valid-state'],
+        [
+            'foodics_state' => 'valid-state',
+            'daftra_account' => [
+                'site_id' => '12345',
+                'subdomain' => 'myshop.daftra.com',
+                'business_name' => 'My Shop',
+                'access_token' => 'daftra-access-token',
+                'refresh_token' => 'daftra-refresh-token',
+                'expires_in' => 3600,
+            ],
+        ],
+    );
+
+    $routeName = app(ProviderConnectionService::class)->handleFoodicsCallback($request);
+
+    expect($routeName)->toBe('dashboard');
+    $this->assertAuthenticated();
+
+    $user = User::query()->first();
+    expect($user)->not->toBeNull();
+    expect($user->daftra_id)->toBe('12345');
+    expect($user->foodics_ref)->toBe('67890');
+    expect($user->providerTokens()->where('provider', 'daftra')->exists())->toBeTrue();
+    expect($user->providerTokens()->where('provider', 'foodics')->exists())->toBeTrue();
+});

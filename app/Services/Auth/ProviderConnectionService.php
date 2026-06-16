@@ -15,7 +15,7 @@ class ProviderConnectionService
     {
         $request->session()->put('pending_daftra_code', $request->input('code'));
 
-        if (! $request->session()->has('pending_foodics_code')) {
+        if (! $request->session()->has('pending_foodics_code') && ! $request->session()->has('foodics_account')) {
             return 'foodics.auth';
         }
 
@@ -30,7 +30,7 @@ class ProviderConnectionService
 
         $request->session()->put('pending_foodics_code', $request->input('code'));
 
-        if (! $request->session()->has('pending_daftra_code')) {
+        if (! $request->session()->has('pending_daftra_code') && ! $request->session()->has('daftra_account')) {
             return 'daftra.auth';
         }
 
@@ -48,11 +48,24 @@ class ProviderConnectionService
 
     private function exchangePendingAuthorizationCodes(Request $request): void
     {
-        $daftra = $this->exchangeDaftraCode($request->session()->get('pending_daftra_code'));
-        $foodics = $this->exchangeFoodicsCode($request->session()->get('pending_foodics_code'));
+        // Authorization codes are single-use, so each code is pulled (consumed) the
+        // moment we attempt its exchange and the resulting account data is persisted
+        // before the next provider is attempted. If a later exchange fails, the
+        // already-connected provider stays in the session and its consumed code is
+        // gone, so a retry only needs to re-authorize the provider that failed.
+        if ($request->session()->has('pending_daftra_code')) {
+            $request->session()->put(
+                'daftra_account',
+                $this->exchangeDaftraCode($request->session()->pull('pending_daftra_code')),
+            );
+        }
 
-        $request->session()->put('daftra_account', $daftra);
-        $request->session()->put('foodics_account', $foodics);
+        if ($request->session()->has('pending_foodics_code')) {
+            $request->session()->put(
+                'foodics_account',
+                $this->exchangeFoodicsCode($request->session()->pull('pending_foodics_code')),
+            );
+        }
 
         $this->loginOrCreateUser($request);
     }
