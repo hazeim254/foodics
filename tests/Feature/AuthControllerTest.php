@@ -86,6 +86,31 @@ it('requests required scopes when redirecting to foodics oauth', function () {
     );
 });
 
+it('stores foodics code and redirects to daftra without exchanging tokens', function () {
+    $response = $this
+        ->withSession(['foodics_state' => 'valid-state'])
+        ->get(route('foodics.callback', [
+            'code' => 'foodics-code',
+            'state' => 'valid-state',
+        ]));
+
+    $response->assertRedirect(route('daftra.auth'));
+    $response->assertSessionHas('pending_foodics_code', 'foodics-code');
+    expect(User::query()->count())->toBe(0);
+    $this->assertGuest();
+});
+
+it('rejects foodics callback with invalid state', function () {
+    $response = $this
+        ->withSession(['foodics_state' => 'valid-state'])
+        ->get(route('foodics.callback', [
+            'code' => 'foodics-code',
+            'state' => 'invalid-state',
+        ]));
+
+    $response->assertBadRequest();
+});
+
 it('login page uses ltr direction for english locale', function () {
     $this->get('/login')
         ->assertOk()
