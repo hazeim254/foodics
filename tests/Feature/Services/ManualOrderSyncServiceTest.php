@@ -218,6 +218,7 @@ it('reports exceptions with user and order context', function () {
 
     expect($reported)->toBeInstanceOf(ManualSyncException::class)
         ->and($reported->context())->toBe([
+            'manual_sync_batch_id' => null,
             'user_id' => $this->user->id,
             'foodics_order_id' => $orderId,
         ])

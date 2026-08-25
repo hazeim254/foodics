@@ -48,7 +48,10 @@ class ProcessManualSyncBatchJob implements ShouldQueue
         $this->markRunning($itemIndex);
 
         try {
-            $result = app(ManualOrderSyncService::class)->handle($this->batch->items[$itemIndex]['order_id']);
+            $result = app(ManualOrderSyncService::class)->handle(
+                $this->batch->items[$itemIndex]['order_id'],
+                $this->batch->id,
+            );
         } catch (Throwable $exception) {
             report(new ManualSyncException($exception->getMessage(), $this->reportContext(), $exception));
             $result = [

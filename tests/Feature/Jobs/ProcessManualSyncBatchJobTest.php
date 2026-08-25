@@ -7,6 +7,7 @@ use App\Jobs\ProcessManualSyncBatchJob;
 use App\Models\ManualSyncBatch;
 use App\Models\ProviderToken;
 use App\Models\User;
+use App\Services\Foodics\OrderService;
 use App\Services\InvoiceSyncLock;
 use App\Services\ManualOrderSyncService;
 use Illuminate\Contracts\Debug\ExceptionHandler;
@@ -52,7 +53,7 @@ it('processes one item and dispatches the next continuation', function () {
     $lockOwner = app(InvoiceSyncLock::class)->acquire($user->id);
 
     $service = Mockery::mock(ManualOrderSyncService::class);
-    $service->shouldReceive('handle')->once()->with($firstId)->andReturn([
+    $service->shouldReceive('handle')->once()->with($firstId, $batch->id)->andReturn([
         'status' => 'synced',
         'reason' => null,
         'foodics_reference' => '101',
@@ -81,7 +82,7 @@ it('completes the last item and releases the lock', function () {
     $lockOwner = app(InvoiceSyncLock::class)->acquire($user->id);
 
     $this->mock(ManualOrderSyncService::class)
-        ->shouldReceive('handle')->once()->with($orderId)->andReturn([
+        ->shouldReceive('handle')->once()->with($orderId, $batch->id)->andReturn([
             'status' => 'failed',
             'reason' => 'not_found',
             'foodics_reference' => null,
@@ -126,7 +127,7 @@ it('resumes an item left running by an earlier attempt', function () {
     $batch = ManualSyncBatch::factory()->for($user)->create(['items' => [$running]]);
     $lockOwner = app(InvoiceSyncLock::class)->acquire($user->id);
     $this->mock(ManualOrderSyncService::class)
-        ->shouldReceive('handle')->once()->with($orderId)->andReturn([
+        ->shouldReceive('handle')->once()->with($orderId, $batch->id)->andReturn([
             'status' => 'synced',
             'reason' => null,
             'foodics_reference' => '101',
@@ -164,7 +165,7 @@ it('reports escaping service exceptions with batch, user, and order context', fu
     $lockOwner = app(InvoiceSyncLock::class)->acquire($user->id);
     $original = new RuntimeException('service exploded');
     $this->mock(ManualOrderSyncService::class)
-        ->shouldReceive('handle')->once()->with($orderId)->andThrow($original);
+        ->shouldReceive('handle')->once()->with($orderId, $batch->id)->andThrow($original);
 
     $reported = null;
     $this->mock(ExceptionHandler::class)
@@ -183,6 +184,40 @@ it('reports escaping service exceptions with batch, user, and order context', fu
         ])
         ->and($reported->getPrevious())->toBe($original)
         ->and($batch->fresh()->items[0]['reason'])->toBe('sync_failed');
+});
+
+it('reports service caught failures with batch, user, and order context', function () {
+    Bus::fake();
+    $user = manualSyncUser();
+    $orderId = fake()->uuid();
+    $batch = ManualSyncBatch::factory()->for($user)->create([
+        'items' => [queuedManualItem($orderId, 1)],
+    ]);
+    $lockOwner = app(InvoiceSyncLock::class)->acquire($user->id);
+
+    $this->mock(OrderService::class)
+        ->shouldReceive('getOrder')->once()->with($orderId)
+        ->andThrow(new RuntimeException('foodics unreachable'));
+
+    $reported = null;
+    $this->mock(ExceptionHandler::class)
+        ->shouldReceive('report')->once()
+        ->andReturnUsing(function (Throwable $exception) use (&$reported): void {
+            $reported = $exception;
+        });
+
+    (new ProcessManualSyncBatchJob($batch, $lockOwner))->handle();
+
+    $freshBatch = $batch->fresh();
+    expect($reported)->toBeInstanceOf(ManualSyncException::class)
+        ->and($reported->context())->toBe([
+            'manual_sync_batch_id' => $batch->id,
+            'user_id' => $user->id,
+            'foodics_order_id' => $orderId,
+        ])
+        ->and($freshBatch->status)->toBe(ManualSyncBatchStatus::Completed)
+        ->and($freshBatch->items[0]['status'])->toBe('failed')
+        ->and($freshBatch->items[0]['reason'])->toBe('foodics_request_failed');
 });
 
 it('reports terminal failures with batch, user, and order context', function () {

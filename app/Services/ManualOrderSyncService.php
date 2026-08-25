@@ -20,7 +20,7 @@ class ManualOrderSyncService
     ) {}
 
     /** @return array{status: string, reason: ?string, foodics_reference: ?string, invoice_id: ?int} */
-    public function handle(string $orderId): array
+    public function handle(string $orderId, ?int $manualSyncBatchId = null): array
     {
         $existing = $this->invoice($orderId);
 
@@ -35,7 +35,7 @@ class ManualOrderSyncService
         try {
             $order = $this->orderService->getOrder($orderId);
         } catch (Throwable $exception) {
-            $this->reportWithContext($exception, $orderId);
+            $this->reportWithContext($exception, $orderId, $manualSyncBatchId);
 
             return $this->result(ManualSyncItemStatus::Failed, ManualSyncItemReason::FoodicsRequestFailed, $existing);
         }
@@ -48,14 +48,14 @@ class ManualOrderSyncService
             return $this->result(ManualSyncItemStatus::Failed, ManualSyncItemReason::IneligibleStatus, $existing, $order);
         }
 
-        if ((int) $order['status'] === 5 && ! $this->syncOriginalOrder($order)) {
+        if ((int) $order['status'] === 5 && ! $this->syncOriginalOrder($order, $manualSyncBatchId)) {
             return $this->result(ManualSyncItemStatus::Failed, ManualSyncItemReason::OriginalSyncFailed, $existing, $order);
         }
 
         try {
             $this->syncOrder->handle($order);
         } catch (Throwable $exception) {
-            $this->reportWithContext($exception, $orderId);
+            $this->reportWithContext($exception, $orderId, $manualSyncBatchId);
 
             return $this->result(ManualSyncItemStatus::Failed, ManualSyncItemReason::SyncFailed, $this->invoice($orderId), $order);
         }
@@ -73,7 +73,7 @@ class ManualOrderSyncService
         return $this->result(ManualSyncItemStatus::Failed, ManualSyncItemReason::SyncFailed, $invoice, $order);
     }
 
-    private function syncOriginalOrder(array $returnOrder): bool
+    private function syncOriginalOrder(array $returnOrder, ?int $manualSyncBatchId): bool
     {
         $originalOrderId = data_get($returnOrder, 'original_order.id');
 
@@ -102,7 +102,7 @@ class ManualOrderSyncService
 
             $this->syncOrder->handle($originalOrder);
         } catch (Throwable $exception) {
-            $this->reportWithContext($exception, $originalOrderId);
+            $this->reportWithContext($exception, $originalOrderId, $manualSyncBatchId);
 
             return false;
         }
@@ -120,9 +120,10 @@ class ManualOrderSyncService
             ->first();
     }
 
-    private function reportWithContext(Throwable $exception, string $orderId): void
+    private function reportWithContext(Throwable $exception, string $orderId, ?int $manualSyncBatchId): void
     {
         report(new ManualSyncException($exception->getMessage(), [
+            'manual_sync_batch_id' => $manualSyncBatchId,
             'user_id' => $this->userContext->id(),
             'foodics_order_id' => $orderId,
         ], $exception));
