@@ -1,12 +1,14 @@
 <?php
 
 use App\Enums\InvoiceSyncStatus;
+use App\Exceptions\ManualSyncException;
 use App\Models\Invoice;
 use App\Models\User;
 use App\Services\Foodics\OrderService;
 use App\Services\ManualOrderSyncService;
 use App\Services\SyncOrder;
 use App\Services\UserContext;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
 uses(RefreshDatabase::class);
@@ -197,4 +199,27 @@ it('maps a sync pipeline exception to a safe result', function () {
 
     expect($result['status'])->toBe('failed')
         ->and($result['reason'])->toBe('sync_failed');
+});
+
+it('reports exceptions with user and order context', function () {
+    $orderId = fake()->uuid();
+    $original = new RuntimeException('Foodics unavailable');
+    $this->mock(OrderService::class)
+        ->shouldReceive('getOrder')->once()->with($orderId)->andThrow($original);
+
+    $reported = null;
+    $this->mock(ExceptionHandler::class)
+        ->shouldReceive('report')->once()
+        ->andReturnUsing(function (Throwable $exception) use (&$reported): void {
+            $reported = $exception;
+        });
+
+    app(ManualOrderSyncService::class)->handle($orderId);
+
+    expect($reported)->toBeInstanceOf(ManualSyncException::class)
+        ->and($reported->context())->toBe([
+            'user_id' => $this->user->id,
+            'foodics_order_id' => $orderId,
+        ])
+        ->and($reported->getPrevious())->toBe($original);
 });

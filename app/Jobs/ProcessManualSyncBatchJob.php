@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Enums\ManualSyncBatchStatus;
 use App\Enums\ManualSyncItemReason;
 use App\Enums\ManualSyncItemStatus;
+use App\Exceptions\ManualSyncException;
 use App\Models\ManualSyncBatch;
 use App\Services\InvoiceSyncLock;
 use App\Services\ManualOrderSyncService;
@@ -49,7 +50,7 @@ class ProcessManualSyncBatchJob implements ShouldQueue
         try {
             $result = app(ManualOrderSyncService::class)->handle($this->batch->items[$itemIndex]['order_id']);
         } catch (Throwable $exception) {
-            report($exception);
+            report(new ManualSyncException($exception->getMessage(), $this->reportContext(), $exception));
             $result = [
                 'status' => ManualSyncItemStatus::Failed->value,
                 'reason' => ManualSyncItemReason::SyncFailed->value,
@@ -72,11 +73,27 @@ class ProcessManualSyncBatchJob implements ShouldQueue
     public function failed(?Throwable $exception): void
     {
         if ($exception !== null) {
-            report($exception);
+            report(new ManualSyncException($exception->getMessage(), $this->reportContext(), $exception));
         }
         $this->batch->refresh();
         $this->failUnfinished(ManualSyncItemReason::SyncFailed);
         $this->complete();
+    }
+
+    /** @return array<string, mixed> */
+    private function reportContext(): array
+    {
+        return [
+            'manual_sync_batch_id' => $this->batch->id,
+            'user_id' => $this->batch->user_id,
+            'foodics_order_id' => $this->currentOrderId(),
+        ];
+    }
+
+    private function currentOrderId(): ?string
+    {
+        return collect($this->batch->items)
+            ->firstWhere('status', ManualSyncItemStatus::Running->value)['order_id'] ?? null;
     }
 
     private function start(): void

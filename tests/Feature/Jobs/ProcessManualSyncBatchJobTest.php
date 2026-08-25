@@ -2,12 +2,14 @@
 
 use App\Enums\ManualSyncBatchStatus;
 use App\Enums\ManualSyncItemStatus;
+use App\Exceptions\ManualSyncException;
 use App\Jobs\ProcessManualSyncBatchJob;
 use App\Models\ManualSyncBatch;
 use App\Models\ProviderToken;
 use App\Models\User;
 use App\Services\InvoiceSyncLock;
 use App\Services\ManualOrderSyncService;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 
@@ -150,4 +152,60 @@ it('fails every item when Foodics is not connected', function () {
     expect(collect($batch->items)->pluck('status')->unique()->all())->toBe(['failed'])
         ->and(collect($batch->items)->pluck('reason')->unique()->all())->toBe(['foodics_not_connected'])
         ->and(app(InvoiceSyncLock::class)->isLocked($user->id))->toBeFalse();
+});
+
+it('reports escaping service exceptions with batch, user, and order context', function () {
+    Bus::fake();
+    $user = manualSyncUser();
+    $orderId = fake()->uuid();
+    $batch = ManualSyncBatch::factory()->for($user)->create([
+        'items' => [queuedManualItem($orderId, 1)],
+    ]);
+    $lockOwner = app(InvoiceSyncLock::class)->acquire($user->id);
+    $original = new RuntimeException('service exploded');
+    $this->mock(ManualOrderSyncService::class)
+        ->shouldReceive('handle')->once()->with($orderId)->andThrow($original);
+
+    $reported = null;
+    $this->mock(ExceptionHandler::class)
+        ->shouldReceive('report')->once()
+        ->andReturnUsing(function (Throwable $exception) use (&$reported): void {
+            $reported = $exception;
+        });
+
+    (new ProcessManualSyncBatchJob($batch, $lockOwner))->handle();
+
+    expect($reported)->toBeInstanceOf(ManualSyncException::class)
+        ->and($reported->context())->toBe([
+            'manual_sync_batch_id' => $batch->id,
+            'user_id' => $user->id,
+            'foodics_order_id' => $orderId,
+        ])
+        ->and($reported->getPrevious())->toBe($original)
+        ->and($batch->fresh()->items[0]['reason'])->toBe('sync_failed');
+});
+
+it('reports terminal failures with batch, user, and order context', function () {
+    $user = manualSyncUser();
+    $orderId = fake()->uuid();
+    $running = queuedManualItem($orderId, 1);
+    $running['status'] = ManualSyncItemStatus::Running->value;
+    $batch = ManualSyncBatch::factory()->for($user)->create(['items' => [$running]]);
+    $lockOwner = app(InvoiceSyncLock::class)->acquire($user->id);
+
+    $reported = null;
+    $this->mock(ExceptionHandler::class)
+        ->shouldReceive('report')->once()
+        ->andReturnUsing(function (Throwable $exception) use (&$reported): void {
+            $reported = $exception;
+        });
+
+    (new ProcessManualSyncBatchJob($batch, $lockOwner))->failed(new RuntimeException('worker died'));
+
+    expect($reported)->toBeInstanceOf(ManualSyncException::class)
+        ->and($reported->context())->toBe([
+            'manual_sync_batch_id' => $batch->id,
+            'user_id' => $user->id,
+            'foodics_order_id' => $orderId,
+        ]);
 });

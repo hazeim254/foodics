@@ -6,6 +6,7 @@ use App\Enums\InvoiceSyncStatus;
 use App\Enums\InvoiceType;
 use App\Enums\ManualSyncItemReason;
 use App\Enums\ManualSyncItemStatus;
+use App\Exceptions\ManualSyncException;
 use App\Models\Invoice;
 use App\Services\Foodics\OrderService;
 use Throwable;
@@ -34,7 +35,7 @@ class ManualOrderSyncService
         try {
             $order = $this->orderService->getOrder($orderId);
         } catch (Throwable $exception) {
-            report($exception);
+            $this->reportWithContext($exception, $orderId);
 
             return $this->result(ManualSyncItemStatus::Failed, ManualSyncItemReason::FoodicsRequestFailed, $existing);
         }
@@ -54,7 +55,7 @@ class ManualOrderSyncService
         try {
             $this->syncOrder->handle($order);
         } catch (Throwable $exception) {
-            report($exception);
+            $this->reportWithContext($exception, $orderId);
 
             return $this->result(ManualSyncItemStatus::Failed, ManualSyncItemReason::SyncFailed, $this->invoice($orderId), $order);
         }
@@ -101,7 +102,7 @@ class ManualOrderSyncService
 
             $this->syncOrder->handle($originalOrder);
         } catch (Throwable $exception) {
-            report($exception);
+            $this->reportWithContext($exception, $originalOrderId);
 
             return false;
         }
@@ -117,6 +118,14 @@ class ManualOrderSyncService
             ->where('user_id', $this->userContext->id())
             ->where('foodics_id', $orderId)
             ->first();
+    }
+
+    private function reportWithContext(Throwable $exception, string $orderId): void
+    {
+        report(new ManualSyncException($exception->getMessage(), [
+            'user_id' => $this->userContext->id(),
+            'foodics_order_id' => $orderId,
+        ], $exception));
     }
 
     /** @return array{status: string, reason: ?string, foodics_reference: ?string, invoice_id: ?int} */
