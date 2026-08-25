@@ -11,6 +11,7 @@
         manualSubmitting: false,
         manualOrderIds: @js(old('order_ids', '')),
         manualSyncBatch: @js($manualSyncBatch),
+        pollReason: null,
         lineCount() {
             return this.manualOrderIds.split(/\r?\n/).filter(line => line.trim() !== '').length;
         },
@@ -24,16 +25,38 @@
             this.syncing = syncData.syncing;
             this.manualSyncBatch = batchData.batch;
 
-            if (!this.syncing) {
+            if (this.pollReason === 'bulk') {
+                if (!this.syncing) {
+                    this.pollReason = null;
+                    window.location.reload();
+                }
+
+                return;
+            }
+
+            if (this.manualSyncBatch?.status === 'completed') {
+                this.pollReason = null;
                 window.location.reload();
+
+                return;
+            }
+
+            if (!this.syncing) {
+                this.pollReason = null;
             }
         },
      }"
      x-init="
-        if (syncing || ['queued', 'running'].includes(manualSyncBatch?.status)) {
+        if (syncing) {
+            pollReason = 'bulk';
+        } else if (['queued', 'running'].includes(manualSyncBatch?.status)) {
+            pollReason = 'manual';
+        }
+
+        if (pollReason) {
             const poll = setInterval(async () => {
                 await refreshSyncState();
-                if (!syncing) clearInterval(poll);
+                if (!pollReason) clearInterval(poll);
             }, 3000);
         }
      ">
