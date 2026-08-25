@@ -136,6 +136,7 @@
     ":attribute must be a valid Foodics order UUID.": "يجب أن يكون :attribute معرف UUID صالحاً لطلب فوديكس.",
     ":attribute duplicates another Foodics order ID.": "يكرر :attribute معرف طلب فوديكس آخر.",
     "line :number": "السطر :number",
+    "Sync is already in progress for this user.": "المزامنة قيد التنفيذ بالفعل لهذا المستخدم.",
 
     "Foodics × Daftra": "فودكس × دفترة",
     "Your Foodics sales land in Daftra.": "مبيعات فودكس تصل إلى دفترة.",

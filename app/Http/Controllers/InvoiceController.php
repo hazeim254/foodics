@@ -75,9 +75,22 @@ class InvoiceController extends Controller
                 ->with('status', __('This invoice is already synced.'));
         }
 
+        $lockOwner = $this->invoiceSyncLock->acquire((int) auth()->id());
+
+        if ($lockOwner === null) {
+            return redirect()->route('invoices')
+                ->with('status', __('Sync is already in progress.'));
+        }
+
         $invoice->update(['status' => InvoiceSyncStatus::Failed]);
 
-        RetryInvoiceSyncJob::dispatch($invoice);
+        try {
+            RetryInvoiceSyncJob::dispatch($invoice, $lockOwner);
+        } catch (Throwable $exception) {
+            $this->invoiceSyncLock->release((int) auth()->id(), $lockOwner);
+
+            throw $exception;
+        }
 
         return redirect()->route('invoices')
             ->with('status', __('Retrying sync for').' '.$invoice->foodics_reference.'…');
