@@ -3,10 +3,16 @@
 namespace App\Http\Controllers;
 
 use App\Enums\InvoiceSyncStatus;
+use App\Enums\ManualSyncBatchStatus;
+use App\Enums\ManualSyncItemReason;
+use App\Enums\ManualSyncItemStatus;
 use App\Http\Requests\InvoiceFiltersRequest;
+use App\Http\Requests\StoreManualOrderSyncRequest;
+use App\Jobs\ProcessManualSyncBatchJob;
 use App\Jobs\RetryInvoiceSyncJob;
 use App\Jobs\SyncInvoicesJob;
 use App\Models\Invoice;
+use App\Models\ManualSyncBatch;
 use App\Queries\InvoiceQueryBuilder;
 use App\Services\InvoiceSyncLock;
 use Illuminate\Contracts\View\View;
@@ -32,7 +38,11 @@ class InvoiceController extends Controller
 
         $syncing = $this->invoiceSyncLock->isLocked((int) auth()->id());
 
-        return view('invoices', compact('invoices', 'syncing', 'filters'));
+        $manualSyncBatch = $this->manualSyncBatchPayload(
+            $request->user()->latestManualSyncBatch()->first(),
+        );
+
+        return view('invoices', compact('invoices', 'syncing', 'filters', 'manualSyncBatch'));
     }
 
     public function sync(): RedirectResponse
@@ -62,6 +72,85 @@ class InvoiceController extends Controller
         return response()->json([
             'syncing' => $this->invoiceSyncLock->isLocked((int) auth()->id()),
         ]);
+    }
+
+    public function manualSync(StoreManualOrderSyncRequest $request): RedirectResponse
+    {
+        $user = $request->user();
+        $lockOwner = $this->invoiceSyncLock->acquire($user->id);
+
+        if ($lockOwner === null) {
+            return redirect()->route('invoices')
+                ->with('status', __('Sync is already in progress.'));
+        }
+
+        $batch = null;
+
+        try {
+            $batch = $user->manualSyncBatches()->create([
+                'status' => ManualSyncBatchStatus::Queued,
+                'items' => collect($request->orderIds())->values()->map(
+                    fn (string $orderId, int $index): array => [
+                        'order_id' => $orderId,
+                        'position' => $index + 1,
+                        'status' => ManualSyncItemStatus::Queued->value,
+                        'reason' => null,
+                        'foodics_reference' => null,
+                        'invoice_id' => null,
+                    ],
+                )->all(),
+            ]);
+
+            ProcessManualSyncBatchJob::dispatch($batch, $lockOwner)->afterCommit();
+        } catch (Throwable $exception) {
+            $batch?->delete();
+            $this->invoiceSyncLock->release($user->id, $lockOwner);
+
+            throw $exception;
+        }
+
+        return redirect()->route('invoices')
+            ->with('status', __('Selected orders were queued for sync.'));
+    }
+
+    public function manualSyncStatus(): JsonResponse
+    {
+        return response()->json([
+            'batch' => $this->manualSyncBatchPayload(auth()->user()->latestManualSyncBatch()->first()),
+        ]);
+    }
+
+    /**
+     * @return array{
+     *     id: int,
+     *     status: string,
+     *     status_label: string,
+     *     counts: array{total: int, processed: int, synced: int, skipped: int, failed: int},
+     *     items: array<int, array{order_id: string, position: int, status: string, status_label: string, reason: ?string, reason_label: ?string, foodics_reference: ?string, invoice_id: ?int}>
+     * }|null
+     */
+    private function manualSyncBatchPayload(?ManualSyncBatch $batch): ?array
+    {
+        if ($batch === null) {
+            return null;
+        }
+
+        return [
+            'id' => $batch->id,
+            'status' => $batch->status->value,
+            'status_label' => $batch->status->label(),
+            'counts' => $batch->counts(),
+            'items' => collect($batch->items)->map(function (array $item): array {
+                $status = ManualSyncItemStatus::from($item['status']);
+                $reason = isset($item['reason']) ? ManualSyncItemReason::tryFrom($item['reason']) : null;
+
+                return [
+                    ...$item,
+                    'status_label' => $status->label(),
+                    'reason_label' => $reason?->label(),
+                ];
+            })->all(),
+        ];
     }
 
     public function retrySync(Invoice $invoice): RedirectResponse

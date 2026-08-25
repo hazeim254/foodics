@@ -14,4 +14,15 @@ enum ManualSyncItemStatus: string
     {
         return in_array($this, [self::Synced, self::Skipped, self::Failed], true);
     }
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Queued => __('Queued'),
+            self::Running => __('Running'),
+            self::Synced => __('Synced'),
+            self::Skipped => __('Skipped'),
+            self::Failed => __('Failed'),
+        };
+    }
 }
