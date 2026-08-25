@@ -138,6 +138,20 @@ it('releases the atomic lock when bulk dispatch throws', function () {
     expect(app(InvoiceSyncLock::class)->isLocked($user->id))->toBeFalse();
 });
 
+it('dispatches the bulk job on a second attempt after a failed dispatch', function () {
+    $user = User::factory()->create();
+    $this->withoutExceptionHandling();
+    $this->actingAs($user);
+    $this->mock(Dispatcher::class)
+        ->shouldReceive('dispatch')->once()->andThrow(new RuntimeException('queue unavailable'))
+        ->shouldReceive('dispatch')->once()->andReturn(true);
+
+    expect(fn () => $this->post('/invoices/sync'))
+        ->toThrow(RuntimeException::class, 'queue unavailable');
+
+    $this->post('/invoices/sync')->assertRedirect(route('invoices'));
+});
+
 it('returns correct syncing status as JSON', function () {
     $user = User::factory()->create();
 

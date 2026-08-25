@@ -8,23 +8,15 @@ use App\Services\InvoiceSyncLock;
 use App\Services\SyncOrder;
 use App\Services\UserContext;
 use Illuminate\Bus\Queueable;
-use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Support\Facades\Log;
 
-class SyncInvoicesJob implements ShouldBeUnique, ShouldQueue
+class SyncInvoicesJob implements ShouldQueue
 {
     use Dispatchable, Queueable;
 
-    public int $uniqueFor = 300;
-
     public function __construct(public User $user, public string $lockOwner) {}
-
-    public function uniqueId(): string
-    {
-        return (string) $this->user->id;
-    }
 
     public function handle(): void
     {
