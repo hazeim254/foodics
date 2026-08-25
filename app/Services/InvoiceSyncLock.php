@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\Cache;
+use Throwable;
 
 class InvoiceSyncLock
 {
@@ -16,7 +17,17 @@ class InvoiceSyncLock
             return null;
         }
 
-        Cache::put($this->markerKey($userId), true, self::TTL_SECONDS);
+        try {
+            if (! Cache::put($this->markerKey($userId), true, self::TTL_SECONDS)) {
+                $lock->release();
+
+                return null;
+            }
+        } catch (Throwable $exception) {
+            $lock->release();
+
+            throw $exception;
+        }
 
         return $lock->owner();
     }
