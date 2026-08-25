@@ -97,6 +97,30 @@ it('releases the lock and removes the batch when dispatch fails', function () {
         ->and(ManualSyncBatch::query()->count())->toBe(0);
 });
 
+it('still releases the lock when batch cleanup fails after a dispatch failure', function () {
+    $user = User::factory()->create();
+    $this->withoutExceptionHandling();
+
+    $originalDispatcher = ManualSyncBatch::getEventDispatcher();
+    ManualSyncBatch::setEventDispatcher(new Illuminate\Events\Dispatcher);
+    ManualSyncBatch::deleting(function () {
+        throw new RuntimeException('database still down');
+    });
+
+    $this->mock(Dispatcher::class)
+        ->shouldReceive('dispatch')->once()->andThrow(new RuntimeException('queue unavailable'));
+
+    try {
+        expect(fn () => $this->actingAs($user)->post('/invoices/manual-sync', [
+            'order_ids' => fake()->uuid(),
+        ]))->toThrow(RuntimeException::class, 'queue unavailable');
+
+        expect(app(InvoiceSyncLock::class)->isLocked($user->id))->toBeFalse();
+    } finally {
+        ManualSyncBatch::setEventDispatcher($originalDispatcher);
+    }
+});
+
 it('renders the manual sync modal and one-id-per-line textarea', function () {
     $user = User::factory()->create();
 

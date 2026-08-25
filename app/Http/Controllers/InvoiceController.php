@@ -102,7 +102,11 @@ class InvoiceController extends Controller
 
             ProcessManualSyncBatchJob::dispatch($batch, $lockOwner)->afterCommit();
         } catch (Throwable $exception) {
-            $batch?->delete();
+            try {
+                $batch?->delete();
+            } catch (Throwable) {
+            }
+
             $this->invoiceSyncLock->release($user->id, $lockOwner);
 
             throw $exception;
