@@ -4,13 +4,13 @@ namespace App\Jobs;
 
 use App\Models\User;
 use App\Services\Foodics\OrderService;
+use App\Services\InvoiceSyncLock;
 use App\Services\SyncOrder;
 use App\Services\UserContext;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 class SyncInvoicesJob implements ShouldBeUnique, ShouldQueue
@@ -19,7 +19,7 @@ class SyncInvoicesJob implements ShouldBeUnique, ShouldQueue
 
     public int $uniqueFor = 300;
 
-    public function __construct(public User $user) {}
+    public function __construct(public User $user, public string $lockOwner) {}
 
     public function uniqueId(): string
     {
@@ -42,13 +42,12 @@ class SyncInvoicesJob implements ShouldBeUnique, ShouldQueue
             foreach ($orders as $order) {
                 try {
                     app(SyncOrder::class)->handle($order);
-                } catch (\Throwable $e) {
-                    report($e);
-                    //                    Log::error("Failed to sync order: {$e->getMessage()}");
+                } catch (\Throwable $exception) {
+                    report($exception);
                 }
             }
         } finally {
-            Cache::forget('sync_in_progress:'.$this->user->id);
+            app(InvoiceSyncLock::class)->release($this->user->id, $this->lockOwner);
         }
     }
 }

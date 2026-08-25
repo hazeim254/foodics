@@ -8,11 +8,18 @@ use App\Jobs\RetryInvoiceSyncJob;
 use App\Jobs\SyncInvoicesJob;
 use App\Models\Invoice;
 use App\Queries\InvoiceQueryBuilder;
+use App\Services\InvoiceSyncLock;
+use Illuminate\Contracts\View\View;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Cache;
+use Throwable;
 
 class InvoiceController extends Controller
 {
-    public function index(InvoiceFiltersRequest $request)
+    public function __construct(private InvoiceSyncLock $invoiceSyncLock) {}
+
+    public function index(InvoiceFiltersRequest $request): View
     {
         $filters = $request->validated();
 
@@ -23,36 +30,41 @@ class InvoiceController extends Controller
             ->paginate(50)
             ->withQueryString();
 
-        $syncing = Cache::has('sync_in_progress:'.auth()->id());
+        $syncing = $this->invoiceSyncLock->isLocked((int) auth()->id());
 
         return view('invoices', compact('invoices', 'syncing', 'filters'));
     }
 
-    public function sync()
+    public function sync(): RedirectResponse
     {
-        $cacheKey = 'sync_in_progress:'.auth()->id();
+        $user = auth()->user();
+        $lockOwner = $this->invoiceSyncLock->acquire($user->id);
 
-        if (Cache::has($cacheKey)) {
+        if ($lockOwner === null) {
             return redirect()->route('invoices')
                 ->with('status', __('Sync is already in progress.'));
         }
 
-        Cache::put($cacheKey, true, now()->addMinutes(5));
+        try {
+            SyncInvoicesJob::dispatch($user, $lockOwner);
+        } catch (Throwable $exception) {
+            $this->invoiceSyncLock->release($user->id, $lockOwner);
 
-        SyncInvoicesJob::dispatch(auth()->user());
+            throw $exception;
+        }
 
         return redirect()->route('invoices')
             ->with('status', __('Sync started.'));
     }
 
-    public function syncStatus()
+    public function syncStatus(): JsonResponse
     {
         return response()->json([
-            'syncing' => Cache::has('sync_in_progress:'.auth()->id()),
+            'syncing' => $this->invoiceSyncLock->isLocked((int) auth()->id()),
         ]);
     }
 
-    public function retrySync(Invoice $invoice)
+    public function retrySync(Invoice $invoice): RedirectResponse
     {
         if ($invoice->user_id !== auth()->id()) {
             abort(403);

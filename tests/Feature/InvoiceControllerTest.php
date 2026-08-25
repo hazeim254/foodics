@@ -3,6 +3,8 @@
 use App\Jobs\SyncInvoicesJob;
 use App\Models\Invoice;
 use App\Models\User;
+use App\Services\InvoiceSyncLock;
+use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
@@ -51,7 +53,8 @@ it('only shows invoices belonging to the authenticated user', function () {
 
 it('passes syncing state to view when cache key exists', function () {
     $user = User::factory()->create();
-    Cache::put('sync_in_progress:'.$user->id, true, now()->addMinutes(5));
+    $owner = app(InvoiceSyncLock::class)->acquire($user->id);
+    expect($owner)->toBeString();
 
     $response = $this->actingAs($user)->get('/invoices');
 
@@ -87,7 +90,10 @@ it('dispatches sync job and redirects with status message', function () {
         ->post('/invoices/sync')
         ->assertRedirect(route('invoices'));
 
-    Bus::assertDispatched(SyncInvoicesJob::class);
+    Bus::assertDispatched(
+        SyncInvoicesJob::class,
+        fn (SyncInvoicesJob $job) => $job->user->is($user) && $job->lockOwner !== '',
+    );
     $this->assertStringContainsString('Sync started.', session('status'));
 });
 
@@ -95,7 +101,8 @@ it('prevents duplicate sync when one is already in progress', function () {
     Bus::fake();
 
     $user = User::factory()->create();
-    Cache::put('sync_in_progress:'.$user->id, true, now()->addMinutes(5));
+    $owner = app(InvoiceSyncLock::class)->acquire($user->id);
+    expect($owner)->toBeString();
 
     $this->actingAs($user)
         ->post('/invoices/sync')
@@ -119,6 +126,18 @@ it('requires authentication for sync endpoint', function () {
     $this->post('/invoices/sync')->assertRedirect('/login');
 });
 
+it('releases the atomic lock when bulk dispatch throws', function () {
+    $user = User::factory()->create();
+    $this->withoutExceptionHandling();
+    $this->mock(Dispatcher::class)
+        ->shouldReceive('dispatch')->once()->andThrow(new RuntimeException('queue unavailable'));
+
+    expect(fn () => $this->actingAs($user)->post('/invoices/sync'))
+        ->toThrow(RuntimeException::class, 'queue unavailable');
+
+    expect(app(InvoiceSyncLock::class)->isLocked($user->id))->toBeFalse();
+});
+
 it('returns correct syncing status as JSON', function () {
     $user = User::factory()->create();
 
@@ -130,7 +149,8 @@ it('returns correct syncing status as JSON', function () {
 
 it('returns syncing true when cache key exists', function () {
     $user = User::factory()->create();
-    Cache::put('sync_in_progress:'.$user->id, true, now()->addMinutes(5));
+    $owner = app(InvoiceSyncLock::class)->acquire($user->id);
+    expect($owner)->toBeString();
 
     $this->actingAs($user)
         ->getJson('/invoices/sync-status')
