@@ -18,7 +18,6 @@ use App\Services\InvoiceSyncLock;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Support\Facades\Cache;
 use Throwable;
 
 class InvoiceController extends Controller
@@ -171,11 +170,14 @@ class InvoiceController extends Controller
                 ->with('status', __('Sync is already in progress.'));
         }
 
-        $invoice->update(['status' => InvoiceSyncStatus::Failed]);
+        $previousStatus = $invoice->status;
 
         try {
+            $invoice->update(['status' => InvoiceSyncStatus::Failed]);
+
             RetryInvoiceSyncJob::dispatch($invoice, $lockOwner);
         } catch (Throwable $exception) {
+            $this->restoreInvoiceStatus($invoice, $previousStatus);
             $this->invoiceSyncLock->release((int) auth()->id(), $lockOwner);
 
             throw $exception;
@@ -183,5 +185,13 @@ class InvoiceController extends Controller
 
         return redirect()->route('invoices')
             ->with('status', __('Retrying sync for').' '.$invoice->foodics_reference.'…');
+    }
+
+    private function restoreInvoiceStatus(Invoice $invoice, InvoiceSyncStatus $status): void
+    {
+        try {
+            $invoice->update(['status' => $status]);
+        } catch (Throwable) {
+        }
     }
 }
