@@ -96,3 +96,49 @@ it('releases the lock and removes the batch when dispatch fails', function () {
     expect(app(InvoiceSyncLock::class)->isLocked($user->id))->toBeFalse()
         ->and(ManualSyncBatch::query()->count())->toBe(0);
 });
+
+it('renders the manual sync modal and one-id-per-line textarea', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->get('/invoices')
+        ->assertOk()
+        ->assertSee('Sync Specific Orders')
+        ->assertSee('name="order_ids"', false)
+        ->assertSee('One Foodics order UUID per line.');
+});
+
+it('reopens the modal and preserves input after manual validation failure', function () {
+    $user = User::factory()->create();
+
+    $response = $this->actingAs($user)
+        ->from('/invoices')
+        ->post('/invoices/manual-sync', ['order_ids' => 'invalid-id']);
+
+    $response->assertRedirect('/invoices');
+
+    $this->get('/invoices')
+        ->assertSee('invalid-id')
+        ->assertSee('must be a valid Foodics order UUID.');
+});
+
+it('renders only submitted batch items and their safe reasons', function () {
+    $user = User::factory()->create();
+    $submittedId = fake()->uuid();
+    $hiddenOriginalId = fake()->uuid();
+    ManualSyncBatch::factory()->for($user)->create([
+        'items' => [[
+            'order_id' => $submittedId,
+            'position' => 1,
+            'status' => 'failed',
+            'reason' => 'original_sync_failed',
+            'foodics_reference' => '1002',
+            'invoice_id' => null,
+        ]],
+    ]);
+
+    $this->actingAs($user)->get('/invoices')
+        ->assertOk()
+        ->assertSee($submittedId)
+        ->assertSee('The original order could not be synced.')
+        ->assertDontSee($hiddenOriginalId);
+});

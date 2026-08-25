@@ -149,7 +149,15 @@
     "Foodics is not connected.": "فوديكس غير متصل.",
     "Foodics could not be reached.": "تعذر الاتصال بفوديكس.",
     "The original order could not be synced.": "تعذرت مزامنة الطلب الأصلي.",
-    "Order sync failed.": "فشلت مزامنة الطلب."
+    "Order sync failed.": "فشلت مزامنة الطلب.",
+    "Sync Specific Orders": "مزامنة طلبات محددة",
+    "Latest Manual Sync": "أحدث مزامنة يدوية",
+    "View order results": "عرض نتائج الطلبات",
+    "One Foodics order UUID per line.": "معرف UUID واحد لطلب فوديكس في كل سطر.",
+    "Foodics Order IDs": "معرفات طلبات فوديكس",
+    "Sync selected orders": "مزامنة الطلبات المحددة",
+    "Close": "إغلاق",
+    "Cancel": "إلغاء"
 
     "Foodics × Daftra": "فودكس × دفترة",
     "Your Foodics sales land in Daftra.": "مبيعات فودكس تصل إلى دفترة.",
