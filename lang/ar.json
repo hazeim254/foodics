@@ -131,6 +131,12 @@
     "Retrying…": "جاري إعادة المحاولة…",
     "View All": "عرض الكل",
 
+    "Enter at least one Foodics order ID.": "أدخل معرف طلب واحداً على الأقل من فوديكس.",
+    "You may sync up to 50 orders at a time.": "يمكنك مزامنة ما يصل إلى 50 طلباً في المرة الواحدة.",
+    ":attribute must be a valid Foodics order UUID.": "يجب أن يكون :attribute معرف UUID صالحاً لطلب فوديكس.",
+    ":attribute duplicates another Foodics order ID.": "يكرر :attribute معرف طلب فوديكس آخر.",
+    "line :number": "السطر :number",
+
     "Foodics × Daftra": "فودكس × دفترة",
     "Your Foodics sales land in Daftra.": "مبيعات فودكس تصل إلى دفترة.",
     "Automatically.": "تلقائيًا.",
