@@ -4,6 +4,7 @@ use App\Enums\ManualSyncBatchStatus;
 use App\Enums\ManualSyncItemStatus;
 use App\Models\ManualSyncBatch;
 use App\Models\User;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
 uses(RefreshDatabase::class);
@@ -61,4 +62,13 @@ it('marks only batches older than thirty days as prunable', function () {
     ManualSyncBatch::factory()->create(['created_at' => now()->subDays(29)]);
 
     expect((new ManualSyncBatch)->prunable()->pluck('id')->all())->toBe([$old->id]);
+});
+
+it('schedules model pruning daily', function () {
+    $events = app(Schedule::class)->events();
+
+    expect(collect($events)->contains(
+        fn ($event) => str_contains($event->command, 'model:prune')
+            && $event->expression === '0 0 * * *',
+    ))->toBeTrue();
 });
