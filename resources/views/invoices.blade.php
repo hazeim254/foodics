@@ -3,18 +3,63 @@
 @section('title', __('Invoices'))
 
 @section('content')
-<div class="max-w-7xl mx-auto" x-data="{ syncing: {{ $syncing ? 'true' : 'false' }}, submitted: false }" x-init="
-    if (syncing) {
-        const poll = setInterval(async () => {
-            const res = await fetch('{{ route('invoices.sync-status') }}');
-            const data = await res.json();
-            if (!data.syncing) {
-                clearInterval(poll);
-                window.location.reload();
+<div class="max-w-7xl mx-auto"
+     x-data="{
+        syncing: @js($syncing),
+        submitted: false,
+        manualOpen: @js($errors->manualSync->any()),
+        manualSubmitting: false,
+        manualOrderIds: @js(old('order_ids', '')),
+        manualSyncBatch: @js($manualSyncBatch),
+        pollReason: null,
+        lineCount() {
+            return this.manualOrderIds.split(/\r?\n/).filter(line => line.trim() !== '').length;
+        },
+        async refreshSyncState() {
+            const [syncResponse, batchResponse] = await Promise.all([
+                fetch('{{ route('invoices.sync-status') }}'),
+                fetch('{{ route('invoices.manual-sync-status') }}'),
+            ]);
+            const syncData = await syncResponse.json();
+            const batchData = await batchResponse.json();
+            this.syncing = syncData.syncing;
+            this.manualSyncBatch = batchData.batch;
+
+            if (this.pollReason === 'bulk') {
+                if (!this.syncing) {
+                    this.pollReason = null;
+                    window.location.reload();
+                }
+
+                return;
             }
-        }, 3000);
-    }
-">
+
+            if (this.manualSyncBatch?.status === 'completed') {
+                this.pollReason = null;
+                window.location.reload();
+
+                return;
+            }
+
+            if (!this.syncing) {
+                this.pollReason = null;
+            }
+        },
+     }"
+     x-init="
+        if (syncing) {
+            pollReason = 'bulk';
+        } else if (['queued', 'running'].includes(manualSyncBatch?.status)) {
+            pollReason = 'manual';
+        }
+
+        if (pollReason) {
+            const poll = setInterval(async () => {
+                await refreshSyncState();
+                if (!pollReason) clearInterval(poll);
+            }, 3000);
+        }
+     ">
     <div class="flex items-center justify-between mb-6">
         <h1 class="text-2xl font-semibold">{{ __('Invoices') }}</h1>
         <template x-if="syncing">
@@ -27,25 +72,73 @@
             </span>
         </template>
         <template x-if="!syncing">
-            <form @submit="submitted = true" method="POST" action="{{ route('invoices.sync') }}">
-                @csrf
-                <button type="submit" :disabled="submitted" class="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-accent text-on-accent hover:bg-accent-hover transition-all duration-200 cursor-pointer btn-shadow disabled:opacity-60 disabled:cursor-not-allowed">
-                    <svg x-show="!submitted" class="w-4 h-4 rtl:scale-x-[-1]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.032 9.035a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
-                    </svg>
-                    <svg x-show="submitted" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24" style="display:none">
-                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                    </svg>
-                    <span x-text="submitted ? '{{ __('Starting sync…') }}' : '{{ __('Sync Now') }}'">{{ __('Sync Now') }}</span>
+            <div class="flex items-center gap-2">
+                <button type="button"
+                        @click="manualOpen = true"
+                        :disabled="syncing"
+                        class="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border border-line bg-surface-1 text-ink hover:bg-surface-2 disabled:opacity-60 disabled:cursor-not-allowed">
+                    {{ __('Sync Specific Orders') }}
                 </button>
-            </form>
+                <form @submit="submitted = true" method="POST" action="{{ route('invoices.sync') }}">
+                    @csrf
+                    <button type="submit" :disabled="submitted" class="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-accent text-on-accent hover:bg-accent-hover transition-all duration-200 cursor-pointer btn-shadow disabled:opacity-60 disabled:cursor-not-allowed">
+                        <svg x-show="!submitted" class="w-4 h-4 rtl:scale-x-[-1]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.032 9.035a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+                        </svg>
+                        <svg x-show="submitted" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24" style="display:none">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                        </svg>
+                        <span x-text="submitted ? '{{ __('Starting sync…') }}' : '{{ __('Sync Now') }}'">{{ __('Sync Now') }}</span>
+                    </button>
+                </form>
+            </div>
         </template>
     </div>
 
     @if(session('status'))
         <x-alert type="success">{{ session('status') }}</x-alert>
     @endif
+
+    <template x-if="manualSyncBatch">
+        <section class="bg-surface-1 rounded-lg shadow-sm border border-line p-4 mb-4 card-accent">
+            <div class="flex items-center justify-between gap-4">
+                <div>
+                    <h2 class="text-sm font-semibold text-ink">{{ __('Latest Manual Sync') }}</h2>
+                    <p class="text-xs text-ink-muted mt-1">
+                        <span x-text="manualSyncBatch.counts.processed"></span>
+                        /
+                        <span x-text="manualSyncBatch.counts.total"></span>
+                        {{ __('processed') }}
+                    </p>
+                    <p class="text-xs text-ink-muted mt-1" x-text="manualSyncBatch.status_label"></p>
+                </div>
+                <div class="flex flex-wrap gap-2 text-xs">
+                    <span class="text-tone-success"><span x-text="manualSyncBatch.counts.synced"></span> {{ __('Synced') }}</span>
+                    <span class="text-ink-muted"><span x-text="manualSyncBatch.counts.skipped"></span> {{ __('Skipped') }}</span>
+                    <span class="text-tone-danger"><span x-text="manualSyncBatch.counts.failed"></span> {{ __('Failed') }}</span>
+                </div>
+            </div>
+
+            <details class="mt-4">
+                <summary class="cursor-pointer text-sm text-accent">{{ __('View order results') }}</summary>
+                <div class="mt-3 divide-y divide-line">
+                    <template x-for="item in manualSyncBatch.items" :key="item.order_id">
+                        <div class="py-3 text-sm">
+                            <div class="flex items-start justify-between gap-4">
+                                <div class="min-w-0">
+                                    <p class="font-mono text-xs break-all" x-text="item.order_id"></p>
+                                    <p class="text-xs text-ink-muted mt-1" x-show="item.foodics_reference" x-text="item.foodics_reference"></p>
+                                </div>
+                                <span class="shrink-0" x-text="item.status_label"></span>
+                            </div>
+                            <p class="text-xs text-tone-danger mt-1" x-show="item.reason_label" x-text="item.reason_label"></p>
+                        </div>
+                    </template>
+                </div>
+            </details>
+        </section>
+    </template>
 
     @if($invoices->count() > 0 || !empty(array_filter($filters ?? [])))
         <div class="bg-surface-1 rounded-lg shadow-sm border border-line p-4 mb-4 card-accent">
@@ -221,7 +314,7 @@
                                 @if(in_array($invoice->status, [\App\Enums\InvoiceSyncStatus::Pending, \App\Enums\InvoiceSyncStatus::Failed]))
                                     <form x-data="{ loading: false }" @submit="loading = true" method="POST" action="{{ route('invoices.retry-sync', $invoice) }}" class="inline">
                                         @csrf
-                                        <button type="submit" :disabled="loading" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-accent text-on-accent hover:bg-accent-hover transition-all duration-200 cursor-pointer btn-shadow disabled:opacity-60 disabled:cursor-not-allowed">
+                                        <button type="submit" :disabled="syncing || loading" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-accent text-on-accent hover:bg-accent-hover transition-all duration-200 cursor-pointer btn-shadow disabled:opacity-60 disabled:cursor-not-allowed">
                                             <svg x-show="!loading" class="w-3.5 h-3.5 rtl:scale-x-[-1]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.032 9.035a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
                                             </svg>
@@ -252,5 +345,45 @@
             <p class="text-sm text-ink-muted mt-1">{{ __('Sync your Foodics orders to see them here.') }}</p>
         </div>
     @endif
+
+    <div x-cloak x-show="manualOpen" @keydown.escape.window="manualOpen = false"
+         class="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <button type="button" class="absolute inset-0 bg-black/50" @click="manualOpen = false" aria-label="{{ __('Close') }}"></button>
+
+        <div class="relative w-full max-w-2xl bg-surface-1 rounded-xl border border-line shadow-xl p-6">
+            <div class="flex items-start justify-between gap-4 mb-4">
+                <div>
+                    <h2 class="text-lg font-semibold text-ink">{{ __('Sync Specific Orders') }}</h2>
+                    <p class="text-sm text-ink-muted mt-1">{{ __('One Foodics order UUID per line.') }}</p>
+                </div>
+                <button type="button" @click="manualOpen = false" class="text-ink-muted hover:text-ink" aria-label="{{ __('Close') }}">&times;</button>
+            </div>
+
+            <form method="POST" action="{{ route('invoices.manual-sync') }}" @submit="manualSubmitting = true">
+                @csrf
+                <label for="manual-order-ids" class="block text-sm font-medium text-ink mb-2">{{ __('Foodics Order IDs') }}</label>
+                <textarea id="manual-order-ids" name="order_ids" rows="12" x-model="manualOrderIds"
+                          class="w-full px-3 py-2 rounded-lg border border-line bg-surface-1 font-mono text-sm focus:ring-2 focus:ring-accent-ring/30 focus:border-accent-ring outline-none"></textarea>
+
+                @foreach($errors->manualSync->all() as $error)
+                    <p class="text-sm text-tone-danger mt-2">{{ $error }}</p>
+                @endforeach
+
+                <div class="flex items-center justify-between mt-4">
+                    <span class="text-xs" :class="lineCount() > 50 ? 'text-tone-danger' : 'text-ink-muted'">
+                        <span x-text="lineCount()"></span> / 50
+                    </span>
+                    <div class="flex gap-2">
+                        <button type="button" @click="manualOpen = false" class="px-4 py-2 text-sm rounded-lg border border-line">{{ __('Cancel') }}</button>
+                        <button type="submit"
+                                :disabled="syncing || manualSubmitting || lineCount() < 1 || lineCount() > 50"
+                                class="px-4 py-2 text-sm rounded-lg bg-accent text-on-accent disabled:opacity-60 disabled:cursor-not-allowed">
+                            <span x-text="manualSubmitting ? '{{ __('Starting sync…') }}' : '{{ __('Sync selected orders') }}'">{{ __('Sync selected orders') }}</span>
+                        </button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
 </div>
 @endsection
